@@ -1,0 +1,131 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+
+/* One 24-byte space, three ways to look at it */
+typedef union {
+    unsigned char raw[24];
+    char          text[24];
+    int32_t       ints[6];
+    float         coords[2];
+} Payload;
+
+/* One record = one box with a slot per field */
+typedef struct {
+    unsigned int id;
+    unsigned int status;
+    unsigned int type;
+    unsigned int data_length;
+    unsigned int checksum;
+    char         filename[17];
+    Payload      payload;
+} Record;
+
+/* join 2 bytes into one number (little-endian) */
+unsigned int read_u16(const unsigned char *p)
+{
+    return p[0] | (p[1] << 8);
+}
+
+/* returns 1 if header is good, 0 if bad */
+int check_header(const unsigned char *buf, long size)
+{
+    if (size < 16) {
+        printf("Error: file too small\n");
+        return 0;
+    }
+    if (buf[0] != 'C' || buf[1] != 'I' || buf[2] != 'U' || buf[3] != 'F') {
+        printf("Error: bad magic number\n");
+        return 0;
+    }
+    if (read_u16(buf + 4)  != 1)  { printf("Error: bad version\n");      return 0; }
+    if (read_u16(buf + 6)  != 20) { printf("Error: bad record_count\n"); return 0; }
+    if (read_u16(buf + 8)  != 48) { printf("Error: bad record_size\n");  return 0; }
+    if (read_u16(buf + 10) != 16) { printf("Error: bad header_size\n");  return 0; }
+    if (read_u16(buf + 14) != 0)  { printf("Error: reserved not 0\n");   return 0; }
+    if (size != 16 + 20 * 48) {
+        printf("Error: wrong file size\n");
+        return 0;
+    }
+    return 1;
+}
+
+/* Fill one Record from 48 raw bytes starting at p */
+void parse_record(const unsigned char *p, Record *r)
+{
+    r->id          = read_u16(p);
+    r->status      = p[2];
+    r->type        = p[3];
+    r->data_length = read_u16(p + 4);
+    r->checksum    = read_u16(p + 6);
+    memcpy(r->filename, p + 8, 16);
+    r->filename[16] = '\0';
+    memcpy(r->payload.raw, p + 24, 24);
+}
+
+/* Make an array of 'count' records from the file bytes */
+Record *load_records(const unsigned char *buf, int count)
+{
+    Record *recs = malloc(count * sizeof(Record));
+    if (recs == NULL) {
+        return NULL;
+    }
+    for (int i = 0; i < count; i++) {
+        parse_record(buf + 16 + 48 * i, &recs[i]);
+    }
+    return recs;
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc != 2) {
+        printf("Usage: %s <evidence file>\n", argv[0]);
+        return 1;
+    }
+
+    FILE *fp = fopen(argv[1], "rb");
+    if (fp == NULL) {
+        printf("Error: cannot open file\n");
+        return 1;
+    }
+
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    rewind(fp);
+
+    unsigned char *buffer = malloc(size);
+    if (buffer == NULL) {
+        fclose(fp);
+        return 1;
+    }
+
+    if (fread(buffer, 1, size, fp) != (size_t)size) {
+        printf("Error: could not read file\n");
+        fclose(fp);
+        free(buffer);
+        return 1;
+    }
+    fclose(fp);
+
+    if (!check_header(buffer, size)) {
+        free(buffer);
+        return 1;
+    }
+
+    Record *recs = load_records(buffer, 20);
+    if (recs == NULL) {
+        free(buffer);
+        return 1;
+    }
+
+    /* temporary test print */
+    for (int i = 0; i < 20; i++) {
+        printf("[%02d] ID=%u STATUS=0x%02X TYPE=%u LEN=%u\n",
+               i, recs[i].id, recs[i].status, recs[i].type, recs[i].data_length);
+    }
+
+    free(recs);
+    free(buffer);
+    return 0;
+}
