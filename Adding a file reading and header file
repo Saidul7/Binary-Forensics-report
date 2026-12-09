@@ -1,0 +1,57 @@
+#include <stdint.h>
+#include <string.h>
+
+/* One 24-byte space, three ways to look at it */
+typedef union {
+    unsigned char raw[24];   /* plain bytes */
+    char          text[24];  /* as letters (TEXT)  */
+    int32_t       ints[6];   /* as integers (INT32) */
+    float         coords[2]; /* as decimals (COORD) */
+} Payload;
+
+/* One record = one box with a slot per field */
+typedef struct {
+    unsigned int id;
+    unsigned int status;
+    unsigned int type;
+    unsigned int data_length;
+    unsigned int checksum;
+    char         filename[17];   /* 16 bytes + 1 for the end marker */
+    Payload      payload;
+} Record;
+
+/* Fill one Record from 48 raw bytes starting at p */
+void parse_record(const unsigned char *p, Record *r)
+{
+    r->id          = read_u16(p);        /* offset 0 */
+    r->status      = p[2];               /* offset 2 */
+    r->type        = p[3];               /* offset 3 */
+    r->data_length = read_u16(p + 4);    /* offset 4 */
+    r->checksum    = read_u16(p + 6);    /* offset 6 */
+    memcpy(r->filename, p + 8, 16);      /* offset 8 */
+    r->filename[16] = '\0';
+    memcpy(r->payload.raw, p + 24, 24);  /* offset 24 */
+}
+
+/* Add up the first data_length payload bytes, then mod 65536 */
+unsigned int compute_checksum(const Record *r)
+{
+    unsigned int sum = 0;
+    for (unsigned int i = 0; i < r->data_length; i++) {
+        sum += r->payload.raw[i];
+    }
+    return sum % 65536;
+}
+
+/* Make an array of 'count' records from the file bytes */
+Record *load_records(const unsigned char *buf, int count)
+{
+    Record *recs = malloc(count * sizeof(Record));
+    if (recs == NULL) {
+        return NULL;
+    }
+    for (int i = 0; i < count; i++) {
+        parse_record(buf + 16 + 48 * i, &recs[i]);
+    }
+    return recs;
+}
